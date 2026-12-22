@@ -11,34 +11,55 @@ import robin
 
 
 class RobinApiTests(unittest.TestCase):
-    def test_api_model_defaults_to_automatic_routing(self):
-        with patch.dict(os.environ, {robin.API_MODEL: ""}):
-            self.assertEqual(robin.api_model(), "auto")
-        with patch.dict(os.environ, {robin.API_MODEL: "gemini-flash"}):
-            self.assertEqual(robin.api_model(), "gemini-flash")
-
-    def test_api_retries_automatic_routing_for_unknown_model(self):
-        messages = [{"role": "user", "content": "hello"}]
-        model_error = robin.RobinApiError(
-            "Model is not in the catalog.", status_code=404, error_code="model_not_found"
-        )
-        requested_models = []
-
-        def fake_api_request(_path, payload):
-            requested_models.append(payload["model"])
-            if len(requested_models) == 1:
-                raise model_error
-            return {"choices": [{"message": {"content": "Hello."}}]}
-
-        with patch.object(
-            robin,
-            "api_request",
-            side_effect=fake_api_request,
+    def test_api_model_uses_only_model_advertised_by_catalog(self):
+        with (
+            patch.dict(os.environ, {robin.API_MODEL: ""}),
+            patch.object(
+                robin,
+                "api_request",
+                return_value={"data": [{"id": "gemini-2.5-flash"}]},
+            ) as request,
         ):
-            response = robin.api_chat_completion(messages, "gemini-flash-3.5")
+            self.assertEqual(robin.api_model(), "gemini-2.5-flash")
+        request.assert_called_once_with("models")
 
-        self.assertEqual(response["content"], "Hello.")
-        self.assertEqual(requested_models, ["gemini-flash-3.5", "auto"])
+    def test_api_model_accepts_an_exact_catalog_id(self):
+        with (
+            patch.dict(os.environ, {robin.API_MODEL: "gemini-2.5-pro"}),
+            patch.object(
+                robin,
+                "api_request",
+                return_value={"data": [{"id": "gemini-2.5-pro"}]},
+            ),
+        ):
+            self.assertEqual(robin.api_model(), "gemini-2.5-pro")
+
+    def test_api_model_rejects_unknown_id_and_lists_available_models(self):
+        with (
+            patch.dict(os.environ, {robin.API_MODEL: "gemini-flash-3.5"}),
+            patch.object(
+                robin,
+                "api_request",
+                return_value={"data": [{"id": "gemini-2.5-flash"}]},
+            ),
+        ):
+            with self.assertRaisesRegex(
+                robin.RobinApiError,
+                r"gemini-flash-3\.5.*gemini-2\.5-flash",
+            ):
+                robin.api_model()
+
+    def test_api_model_requires_selection_when_catalog_has_multiple_models(self):
+        with (
+            patch.dict(os.environ, {robin.API_MODEL: ""}),
+            patch.object(
+                robin,
+                "api_request",
+                return_value={"data": [{"id": "gemini-flash"}, {"id": "gemini-pro"}]},
+            ),
+        ):
+            with self.assertRaisesRegex(robin.RobinApiError, "Set ROBIN_API_MODEL"):
+                robin.api_model()
 
     def test_api_request_preserves_model_not_found_error_code(self):
         body = io.BytesIO(b'{"error":{"code":"model_not_found"}}')

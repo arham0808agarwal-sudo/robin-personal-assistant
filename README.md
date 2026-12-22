@@ -54,9 +54,10 @@ export ROBIN_API_BASE_URL="http://127.0.0.1:31415/v1"
 export ROBIN_API_KEY="$(python3 -c 'import getpass; print(getpass.getpass("FreeLLMAPI API key: "))')"
 ```
 
-Robin defaults to FreeLLMAPI's `auto` routing, so you do not need to choose a model ID. To pin a specific model, set `ROBIN_API_MODEL` to an ID returned by FreeLLMAPI's `/v1/models` endpoint. If that model is not in the router's catalog, Robin retries once using `auto`:
+Robin queries FreeLLMAPI's authenticated `/v1/models` endpoint and uses an exact model ID from that catalog. If the key exposes one model, Robin selects it automatically. If there are multiple models, set `ROBIN_API_MODEL` to one of the returned IDs. Robin rejects unknown IDs and prints the IDs available to that key instead of guessing or redirecting:
 
 ```sh
+python3 -c 'from robin import api_request; print(", ".join(m["id"] for m in api_request("models").get("data", []) if "id" in m))'
 export ROBIN_API_MODEL="model-id-from-FreeLLMAPI"
 python robin.py
 ```

@@ -362,28 +362,49 @@ def api_request(path: str, payload: dict | None = None) -> dict:
     return result
 
 
+def api_models() -> list[str]:
+    response = api_request("models")
+    data = response.get("data")
+    models = list(dict.fromkeys(
+        item["id"]
+        for item in data
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
+    )) if isinstance(data, list) else []
+    if not models:
+        raise RobinApiError("FreeLLMAPI did not return any available model IDs.")
+    return models
+
+
 def api_model() -> str:
-    return os.environ.get(API_MODEL, "").strip() or "auto"
+    models = api_models()
+    requested_model = os.environ.get(API_MODEL, "").strip()
+    if requested_model and requested_model.casefold() != "auto":
+        if requested_model in models:
+            return requested_model
+        available = ", ".join(models[:50])
+        raise RobinApiError(
+            f"Model {requested_model!r} is not listed by FreeLLMAPI. "
+            f"Available IDs: {available}. Set {API_MODEL} to an exact listed ID."
+        )
+    if len(models) == 1:
+        return models[0]
+    available = ", ".join(models[:50])
+    raise RobinApiError(
+        f"FreeLLMAPI lists multiple models ({available}). "
+        f"Set {API_MODEL} to the exact ID Robin should use."
+    )
 
 
 def api_chat_completion(messages: list[dict], model: str) -> dict:
-    payload = {
-        "model": model,
-        "messages": messages,
-        "tools": API_TOOLS,
-        "tool_choice": "auto",
-    }
-    try:
-        response = api_request("chat/completions", payload)
-    except RobinApiError as error:
-        if model == "auto" or error.error_code != "model_not_found":
-            raise
-        print(
-            f"FreeLLMAPI model {model!r} is unavailable; retrying with automatic routing.",
-            file=sys.stderr,
-        )
-        auto_payload = {**payload, "model": "auto"}
-        response = api_request("chat/completions", auto_payload)
+    response = api_request(
+        "chat/completions",
+        {
+            "model": model,
+            "messages": messages,
+            "tools": API_TOOLS,
+            "tool_choice": "auto",
+        },
+    )
     choices = response.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         raise RobinApiError("The API returned no chat completion.")
