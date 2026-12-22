@@ -30,7 +30,7 @@ WAKE_WORD_MIN_CONFIDENCE = 0.78
 WAKE_MIN_AUDIO_RMS = 1200
 WAKE_LISTEN_TIMEOUT_SECONDS = 6
 WAKE_COOLDOWN_SECONDS = 2.0
-FOLLOW_UP_WINDOW_SECONDS = 10
+FOLLOW_UP_WINDOW_SECONDS = 25
 MIC_ENERGY_THRESHOLD = 250
 MIC_DYNAMIC_ENERGY_RATIO = 1.4
 MIC_CALIBRATION_SECONDS = 0.5
@@ -38,7 +38,12 @@ INTERRUPTION_KEYWORDS = (
     ("stop", 0.7), ("stop talking", 0.7), ("stop speaking", 0.7), ("stop now", 0.7),
     ("please stop", 0.7), ("quit", 0.7), ("abort", 0.7), ("exit", 0.7),
 )
+INTERRUPTION_CLOUD_FALLBACK_COMMANDS = frozenset(
+    {"stop", "stop talking", "stop speaking", "stop now", "please stop", "quit"}
+)
 INTERRUPTION_CONFIDENCE = 0.92
+INTERRUPTION_CONFIRMATION_CONFIDENCE = 0.78
+INTERRUPTION_CLOUD_TIMEOUT_SECONDS = 3
 shutdown_requested = threading.Event()
 last_speech_finished_at = 0.0
 CITY_TIMEZONES = {
@@ -496,7 +501,7 @@ def speak(text: str, interruptible: bool = True) -> bool:
             try:
                 control = detect_local_voice_control(recognizer, audio)
             except sr.RequestError as error:
-                print(f"Offline speech recognition failed while listening for interruption: {error}")
+                print(f"Speech recognition failed while listening for interruption: {error}")
                 return
             except OSError as error:
                 print(f"Audio conversion failed while listening for interruption: {error}")
@@ -583,15 +588,43 @@ def detect_local_voice_control(recognizer, audio) -> str | None:
 
     if is_shutdown_command(heard):
         return "shutdown"
+    transcript_is_interrupt = is_speech_interrupt(heard)
 
     decoder = recognizer.recognize_sphinx(
         audio,
         keyword_entries=INTERRUPTION_KEYWORDS,
         show_all=True,
     )
-    for segment in decoder.seg() or ():
-        command = segment.word.strip().casefold()
-        if command in {"stop", "quit", "abort", "exit"} and segment.prob >= INTERRUPTION_CONFIDENCE:
+    keyword_matches = [
+        (normalize_control_text(segment.word), segment.prob)
+        for segment in decoder.seg() or ()
+        if is_speech_interrupt(segment.word.strip())
+    ]
+    if any(
+        confidence >= INTERRUPTION_CONFIDENCE
+        for _, confidence in keyword_matches
+    ):
+        return "cancel"
+    if transcript_is_interrupt and any(
+        confidence >= INTERRUPTION_CONFIRMATION_CONFIDENCE
+        for _, confidence in keyword_matches
+    ):
+        return "cancel"
+    if any(
+        command in INTERRUPTION_CLOUD_FALLBACK_COMMANDS
+        and confidence >= INTERRUPTION_CONFIRMATION_CONFIDENCE
+        for command, confidence in keyword_matches
+    ):
+        previous_timeout = recognizer.operation_timeout
+        recognizer.operation_timeout = INTERRUPTION_CLOUD_TIMEOUT_SECONDS
+        try:
+            try:
+                cloud_transcript = recognizer.recognize_google(audio)
+            except sr.UnknownValueError:
+                cloud_transcript = ""
+        finally:
+            recognizer.operation_timeout = previous_timeout
+        if is_speech_interrupt(cloud_transcript):
             return "cancel"
     return None
 

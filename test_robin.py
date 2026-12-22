@@ -497,11 +497,81 @@ class RobinCommandTests(unittest.TestCase):
     def test_local_interrupt_ignores_unscored_transcript_and_low_confidence_keyword(self):
         audio = object()
         decoder = unittest.mock.Mock()
-        decoder.seg.return_value = [unittest.mock.Mock(word="quit ", prob=0.91)]
+        decoder.seg.return_value = [unittest.mock.Mock(word="quit ", prob=0.77)]
         recognizer = unittest.mock.Mock()
         recognizer.recognize_sphinx.side_effect = ["quit", decoder]
 
         self.assertIsNone(robin.detect_local_voice_control(recognizer, audio))
+        recognizer.recognize_google.assert_not_called()
+
+    def test_local_interrupt_accepts_transcribed_stop_and_quit_at_moderate_confidence(self):
+        for command in ("stop", "quit"):
+            with self.subTest(command=command):
+                audio = object()
+                decoder = unittest.mock.Mock()
+                decoder.seg.return_value = [
+                    unittest.mock.Mock(word=f"{command} ", prob=0.81)
+                ]
+                recognizer = unittest.mock.Mock()
+                recognizer.recognize_sphinx.side_effect = [command, decoder]
+
+                self.assertEqual(
+                    robin.detect_local_voice_control(recognizer, audio),
+                    "cancel",
+                )
+                recognizer.recognize_google.assert_not_called()
+
+    def test_local_interrupt_uses_google_to_confirm_moderate_keyword_candidates(self):
+        for command in ("stop", "quit"):
+            with self.subTest(command=command):
+                audio = object()
+                decoder = unittest.mock.Mock()
+                decoder.seg.return_value = [
+                    unittest.mock.Mock(word=f"{command} ", prob=0.81)
+                ]
+                recognizer = unittest.mock.Mock()
+                recognizer.operation_timeout = 20
+                recognizer.recognize_sphinx.side_effect = ["unrelated speech", decoder]
+
+                def recognize_google(recorded_audio):
+                    self.assertIs(recorded_audio, audio)
+                    self.assertEqual(
+                        recognizer.operation_timeout,
+                        robin.INTERRUPTION_CLOUD_TIMEOUT_SECONDS,
+                    )
+                    return command
+
+                recognizer.recognize_google.side_effect = recognize_google
+
+                self.assertEqual(
+                    robin.detect_local_voice_control(recognizer, audio),
+                    "cancel",
+                )
+                recognizer.recognize_google.assert_called_once_with(audio)
+                self.assertEqual(recognizer.operation_timeout, 20)
+
+    def test_local_interrupt_does_not_send_other_control_words_to_google(self):
+        audio = object()
+        decoder = unittest.mock.Mock()
+        decoder.seg.return_value = [unittest.mock.Mock(word="abort ", prob=0.84)]
+        recognizer = unittest.mock.Mock()
+        recognizer.recognize_sphinx.side_effect = ["unrelated speech", decoder]
+
+        self.assertIsNone(robin.detect_local_voice_control(recognizer, audio))
+        recognizer.recognize_google.assert_not_called()
+
+    def test_local_interrupt_ignores_noncontrol_google_fallback(self):
+        audio = object()
+        decoder = unittest.mock.Mock()
+        decoder.seg.return_value = [unittest.mock.Mock(word="stop ", prob=0.84)]
+        recognizer = unittest.mock.Mock()
+        recognizer.operation_timeout = None
+        recognizer.recognize_sphinx.side_effect = ["unrelated speech", decoder]
+        recognizer.recognize_google.return_value = "keep talking"
+
+        self.assertIsNone(robin.detect_local_voice_control(recognizer, audio))
+        recognizer.recognize_google.assert_called_once_with(audio)
+        self.assertIsNone(recognizer.operation_timeout)
 
     def test_interrupt_stops_speech_and_says_sir(self):
         class FakeSpeech:
