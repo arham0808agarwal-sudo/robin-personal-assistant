@@ -1,0 +1,6 @@
+SpeechRecognition==3.18.0
+PyAudio==0.2.14
+pocketsphinx==5.1.1
+ollama==0.6.5
+PyAutoGUI==0.9.54
+pyttsx3==2.99

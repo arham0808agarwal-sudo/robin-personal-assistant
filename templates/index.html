@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Robin Voice Assistant</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">Local Ollama assistant</p>
+        <h1>Robin</h1>
+      </div>
+      <div class="status" id="status">
+        <span class="status-dot"></span>
+        <span id="statusText">Connecting</span>
+      </div>
+    </header>
+
+    <section class="conversation" id="conversation" aria-live="polite">
+      <article class="message assistant">
+        <div class="avatar">R</div>
+        <div class="bubble">
+          <p>Hello. Say “Hey Robin” or type a message to begin. I can tell you the time or date, and open Calculator, Notes, or Calendar when you confirm.</p>
+        </div>
+      </article>
+    </section>
+
+    <footer class="composer">
+      <button class="mic" id="micButton" type="button" aria-label="Start voice input">
+        <span class="mic-icon" aria-hidden="true"></span>
+      </button>
+      <form id="chatForm">
+        <label class="sr-only" for="messageInput">Message Robin</label>
+        <input id="messageInput" name="message" autocomplete="off" placeholder="Ask Robin anything..." />
+        <button class="send" type="submit" aria-label="Send message">
+          <span aria-hidden="true">↑</span>
+        </button>
+      </form>
+      <p class="disclosure">Chat uses local Ollama. Voice recognition may be processed by your browser's speech service.</p>
+    </footer>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
