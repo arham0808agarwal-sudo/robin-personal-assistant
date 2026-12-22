@@ -28,7 +28,10 @@ API_TIMEOUT_SECONDS = 30
 
 
 class RobinApiError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, status_code: int | None = None, error_code: str | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.error_code = error_code
 
 
 ROOT = (Path.home() / "Documents").resolve()
@@ -340,7 +343,16 @@ def api_request(path: str, payload: dict | None = None) -> dict:
     except urllib.error.HTTPError as error:
         detail = error.read().decode("utf-8", errors="replace")
         detail = detail.replace(key, "[redacted]")[:500]
-        raise RobinApiError(f"API request failed ({error.code}): {detail}") from error
+        try:
+            error_payload = json.loads(detail).get("error", {})
+        except (json.JSONDecodeError, AttributeError):
+            error_payload = {}
+        error_code = error_payload.get("code") if isinstance(error_payload, dict) else None
+        raise RobinApiError(
+            f"API request failed ({error.code}): {detail}",
+            status_code=error.code,
+            error_code=error_code if isinstance(error_code, str) else None,
+        ) from error
     except (urllib.error.URLError, TimeoutError) as error:
         raise RobinApiError(f"Could not reach the API at {base_url}: {error}") from error
     except (json.JSONDecodeError, UnicodeDecodeError) as error:
@@ -351,40 +363,27 @@ def api_request(path: str, payload: dict | None = None) -> dict:
 
 
 def api_model() -> str:
-    configured_model = os.environ.get(API_MODEL, "").strip()
-    if configured_model:
-        return configured_model
-
-    response = api_request("models")
-    data = response.get("data")
-    models = [
-        item["id"]
-        for item in data
-        if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
-    ] if isinstance(data, list) else []
-    if len(models) == 1:
-        return models[0]
-    if not models:
-        raise RobinApiError(
-            f"No models were returned. Set {API_MODEL} to a model ID from FreeLLMAPI."
-        )
-    model_list = ", ".join(models[:20])
-    raise RobinApiError(
-        f"Several API models are available ({model_list}). "
-        f"Set {API_MODEL} to the model you want Robin to use."
-    )
+    return os.environ.get(API_MODEL, "").strip() or "auto"
 
 
 def api_chat_completion(messages: list[dict], model: str) -> dict:
-    response = api_request(
-        "chat/completions",
-        {
-            "model": model,
-            "messages": messages,
-            "tools": API_TOOLS,
-            "tool_choice": "auto",
-        },
-    )
+    payload = {
+        "model": model,
+        "messages": messages,
+        "tools": API_TOOLS,
+        "tool_choice": "auto",
+    }
+    try:
+        response = api_request("chat/completions", payload)
+    except RobinApiError as error:
+        if model == "auto" or error.error_code != "model_not_found":
+            raise
+        print(
+            f"FreeLLMAPI model {model!r} is unavailable; retrying with automatic routing.",
+            file=sys.stderr,
+        )
+        auto_payload = {**payload, "model": "auto"}
+        response = api_request("chat/completions", auto_payload)
     choices = response.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         raise RobinApiError("The API returned no chat completion.")

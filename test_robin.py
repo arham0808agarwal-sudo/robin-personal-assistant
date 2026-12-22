@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import tempfile
@@ -10,25 +11,54 @@ import robin
 
 
 class RobinApiTests(unittest.TestCase):
-    def test_api_model_uses_the_only_available_model(self):
-        with (
-            patch.dict(os.environ, {robin.API_KEY: "test-key", robin.API_MODEL: ""}),
-            patch.object(robin, "api_request", return_value={"data": [{"id": "gemini-flash"}]}) as request,
-        ):
+    def test_api_model_defaults_to_automatic_routing(self):
+        with patch.dict(os.environ, {robin.API_MODEL: ""}):
+            self.assertEqual(robin.api_model(), "auto")
+        with patch.dict(os.environ, {robin.API_MODEL: "gemini-flash"}):
             self.assertEqual(robin.api_model(), "gemini-flash")
-        request.assert_called_once_with("models")
 
-    def test_api_model_requires_selection_when_multiple_models_are_available(self):
-        with (
-            patch.dict(os.environ, {robin.API_KEY: "test-key", robin.API_MODEL: ""}),
-            patch.object(
-                robin,
-                "api_request",
-                return_value={"data": [{"id": "gemini-flash"}, {"id": "gemini-pro"}]},
-            ),
+    def test_api_retries_automatic_routing_for_unknown_model(self):
+        messages = [{"role": "user", "content": "hello"}]
+        model_error = robin.RobinApiError(
+            "Model is not in the catalog.", status_code=404, error_code="model_not_found"
+        )
+        requested_models = []
+
+        def fake_api_request(_path, payload):
+            requested_models.append(payload["model"])
+            if len(requested_models) == 1:
+                raise model_error
+            return {"choices": [{"message": {"content": "Hello."}}]}
+
+        with patch.object(
+            robin,
+            "api_request",
+            side_effect=fake_api_request,
         ):
-            with self.assertRaisesRegex(RuntimeError, "Set ROBIN_API_MODEL"):
-                robin.api_model()
+            response = robin.api_chat_completion(messages, "gemini-flash-3.5")
+
+        self.assertEqual(response["content"], "Hello.")
+        self.assertEqual(requested_models, ["gemini-flash-3.5", "auto"])
+
+    def test_api_request_preserves_model_not_found_error_code(self):
+        body = io.BytesIO(b'{"error":{"code":"model_not_found"}}')
+        error = robin.urllib.error.HTTPError(
+            "http://127.0.0.1:31415/v1/chat/completions",
+            404,
+            "Not Found",
+            {},
+            body,
+        )
+        with (
+            patch.dict(os.environ, {robin.API_KEY: "test-key"}),
+            patch.object(robin.urllib.request, "urlopen", side_effect=error),
+        ):
+            with self.assertRaises(robin.RobinApiError) as raised:
+                robin.api_request("chat/completions", {})
+
+        self.assertEqual(raised.exception.status_code, 404)
+        self.assertEqual(raised.exception.error_code, "model_not_found")
+        error.close()
 
     def test_api_chat_turn_runs_an_allowlisted_tool_and_continues(self):
         messages = [{"role": "user", "content": "find budget"}]
