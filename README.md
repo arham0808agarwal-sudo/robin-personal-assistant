@@ -2,7 +2,7 @@
 
 Robin is a personal voice assistant project with two separate interfaces:
 
-- `robin.py` is a macOS desktop voice assistant. It listens for the offline wake phrase “Hey Robin,” uses the built-in Samantha voice on macOS, handles date and time requests locally, and connects to Ollama for other questions. Its file tools are restricted to the user's `Documents` folder.
+- `robin.py` is a macOS desktop voice assistant. It listens for the offline wake phrase “Hey Robin,” uses the built-in Samantha voice on macOS, handles date and time requests locally, and connects to Ollama for other questions by default. It can optionally use a local OpenAI-compatible API router for conversational replies. Its file tools are restricted to the user's `Documents` folder.
 - `voice_assistant.py` serves a local browser chat interface at `http://127.0.0.1:8080`. It uses a local Ollama server for chat and can open Calculator, Notes, or Calendar after confirmation.
 
 ## Requirements
@@ -11,7 +11,7 @@ Robin is a personal voice assistant project with two separate interfaces:
 - [Ollama](https://ollama.com/) installed and running locally
 - A microphone, with microphone access granted to the terminal or app
 
-The desktop assistant uses macOS's `say` command with the Samantha voice. Its wake-word recognition runs locally through PocketSphinx. Spoken requests after the wake phrase are transcribed with SpeechRecognition's Google recognizer, which sends that audio to Google's speech service. While Robin is speaking, likely stop/quit clips identified by the local keyword detector may also be sent to Google for confirmation, with a three-second request timeout. The browser interface's voice input may use the browser's speech-recognition service; typed chat requests are sent to the local Ollama server.
+The desktop assistant uses macOS's `say` command with the Samantha voice. Its wake-word recognition runs locally through PocketSphinx. Spoken requests after the wake phrase are transcribed with SpeechRecognition's Google recognizer, which sends that audio to Google's speech service. While Robin is speaking, likely stop/quit clips identified by the local keyword detector may also be sent to Google for confirmation, with a three-second request timeout. If the optional API router is configured, Robin sends recognized text to that router; the router may forward it to its selected model provider. API keys are read from the local `ROBIN_API_KEY` environment variable and are never stored in this repository. The browser interface's voice input may use the browser's speech-recognition service; typed chat requests are sent to the local Ollama server.
 
 ## Setup
 
@@ -42,6 +42,26 @@ Start the macOS desktop assistant:
 ```sh
 python robin.py
 ```
+
+### Optional API replies for Robin
+
+Robin can use FreeLLMAPI's OpenAI-compatible `/v1` endpoint for open-ended conversation while keeping its existing local commands and allowlisted tools. If `ROBIN_API_KEY` is not set, Robin continues using Ollama. If the API is unavailable before any tool is called, Robin announces the issue and falls back to Ollama; after a tool call, it stops rather than risk repeating an action.
+
+The FreeLLMAPI base URL defaults to `http://127.0.0.1:31415/v1`. Set the key locally in your terminal; do not put it in source code or commit it:
+
+```sh
+export ROBIN_API_BASE_URL="http://127.0.0.1:31415/v1"
+export ROBIN_API_KEY="$(python3 -c 'import getpass; print(getpass.getpass("FreeLLMAPI API key: "))')"
+```
+
+If FreeLLMAPI has one available model, Robin selects it automatically. If it has multiple models, Robin reports their IDs; set `ROBIN_API_MODEL` to the model you want, then start Robin again:
+
+```sh
+export ROBIN_API_MODEL="model-id-from-FreeLLMAPI"
+python robin.py
+```
+
+Only use plain HTTP for the loopback FreeLLMAPI service; Robin requires HTTPS for non-local API hosts. The browser interface continues using Ollama.
 
 After each completed response, Robin listens for another request for up to 25 seconds without requiring “Hey Robin” again. If no request is heard, it returns to wake-word sleep. It continues listening until you say “goodbye” or “shut down”; “stop” cancels the current response.
 

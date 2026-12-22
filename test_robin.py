@@ -1,10 +1,115 @@
+import json
+import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 
 import robin
+
+
+class RobinApiTests(unittest.TestCase):
+    def test_api_model_uses_the_only_available_model(self):
+        with (
+            patch.dict(os.environ, {robin.API_KEY: "test-key", robin.API_MODEL: ""}),
+            patch.object(robin, "api_request", return_value={"data": [{"id": "gemini-flash"}]}) as request,
+        ):
+            self.assertEqual(robin.api_model(), "gemini-flash")
+        request.assert_called_once_with("models")
+
+    def test_api_model_requires_selection_when_multiple_models_are_available(self):
+        with (
+            patch.dict(os.environ, {robin.API_KEY: "test-key", robin.API_MODEL: ""}),
+            patch.object(
+                robin,
+                "api_request",
+                return_value={"data": [{"id": "gemini-flash"}, {"id": "gemini-pro"}]},
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Set ROBIN_API_MODEL"):
+                robin.api_model()
+
+    def test_api_chat_turn_runs_an_allowlisted_tool_and_continues(self):
+        messages = [{"role": "user", "content": "find budget"}]
+        responses = iter((
+            {
+                "content": "",
+                "tool_calls": [{
+                    "id": "call-1",
+                    "function": {
+                        "name": "find_files",
+                        "arguments": json.dumps({"keyword": "budget"}),
+                    },
+                }],
+            },
+            {"content": "I found Budget.txt.", "tool_calls": []},
+        ))
+        find_files = Mock(return_value="Budget.txt")
+        with (
+            patch.object(robin, "api_model", return_value="gemini-flash"),
+            patch.object(robin, "api_chat_completion", side_effect=lambda *_: next(responses)),
+            patch.dict(robin.TOOLS, {"find_files": find_files}),
+        ):
+            reply = robin.run_api_turn(messages)
+
+        self.assertEqual(reply, "I found Budget.txt.")
+        find_files.assert_called_once_with(keyword="budget")
+        self.assertEqual(messages[-1]["role"], "assistant")
+        self.assertEqual(messages[-1]["content"], "I found Budget.txt.")
+
+    def test_api_rejects_non_local_http_before_sending_the_key(self):
+        with (
+            patch.dict(os.environ, {
+                robin.API_KEY: "test-key",
+                robin.API_BASE_URL: "http://api.example.test/v1",
+            }),
+            patch.object(robin.urllib.request, "urlopen") as urlopen,
+        ):
+            with self.assertRaisesRegex(robin.RobinApiError, "Use HTTPS"):
+                robin.api_request("models")
+        urlopen.assert_not_called()
+
+    def test_api_request_sends_bearer_auth_to_configured_endpoint(self):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = b'{"ok": true}'
+        payload = {"model": "gemini-flash"}
+        with (
+            patch.dict(os.environ, {
+                robin.API_KEY: "test-key",
+                robin.API_BASE_URL: "http://127.0.0.1:31415/v1",
+            }),
+            patch.object(robin.urllib.request, "urlopen", return_value=response) as urlopen,
+        ):
+            result = robin.api_request("chat/completions", payload)
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(request.full_url, "http://127.0.0.1:31415/v1/chat/completions")
+        self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
+        self.assertEqual(json.loads(request.data), payload)
+
+    def test_run_falls_back_to_ollama_when_api_fails_before_tools(self):
+        wake_phrases = iter(("Robin", "goodbye"))
+        requests = iter(("tell me a joke", ""))
+        with (
+            patch.dict(os.environ, {robin.API_KEY: "test-key"}),
+            patch.object(robin.importlib.util, "find_spec", return_value=object()),
+            patch.object(robin.sys, "platform", "darwin"),
+            patch.object(robin, "make_recognizer", return_value=Mock()),
+            patch.object(robin, "listen_for_wake", side_effect=lambda: next(wake_phrases)),
+            patch.object(robin, "listen_for_command", side_effect=lambda **_: next(requests)),
+            patch.object(robin, "handle_local_command", return_value=None),
+            patch.object(robin, "run_api_turn", side_effect=robin.RobinApiError("offline")),
+            patch.object(robin, "run_ollama_turn", return_value="A local answer.") as ollama_turn,
+            patch.object(robin, "speak", return_value=False) as speak,
+        ):
+            robin.run()
+
+        ollama_turn.assert_called_once()
+        speak.assert_any_call("I can't reach the API right now. I'll answer using Ollama.")
+        speak.assert_any_call("A local answer.")
 
 
 class RobinCommandTests(unittest.TestCase):
