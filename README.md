@@ -43,7 +43,7 @@ Start the macOS desktop assistant:
 python robin.py
 ```
 
-It will continue listening until you say “goodbye” or “shut down.” “Stop” cancels the current response.
+After each completed response, Robin listens for another request for up to 10 seconds without requiring “Hey Robin” again. If no request is heard, it returns to wake-word sleep. It continues listening until you say “goodbye” or “shut down”; “stop” cancels the current response.
 
 Start the local browser interface in a separate terminal:
 

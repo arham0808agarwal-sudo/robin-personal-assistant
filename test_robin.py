@@ -302,13 +302,21 @@ class RobinCommandTests(unittest.TestCase):
         with (
             patch.object(robin.sr, "Microphone", return_value=microphone),
             patch.object(robin.ear, "adjust_for_ambient_noise") as calibrate,
-            patch.object(robin.ear, "listen", return_value=audio),
+            patch.object(robin.ear, "listen", return_value=audio) as listen,
             patch.object(robin.ear, "recognize_google", side_effect=recognize_in_cloud) as cloud,
         ):
-            self.assertEqual(robin.listen_for_command(), "what time is it")
+            self.assertEqual(
+                robin.listen_for_command(timeout=robin.FOLLOW_UP_WINDOW_SECONDS),
+                "what time is it",
+            )
 
         cloud.assert_called_once_with(audio)
         calibrate.assert_called_once_with(microphone, duration=robin.MIC_CALIBRATION_SECONDS)
+        listen.assert_called_once_with(
+            microphone,
+            timeout=robin.FOLLOW_UP_WINDOW_SECONDS,
+            phrase_time_limit=15,
+        )
 
     def test_run_only_requests_cloud_transcription_after_local_wake(self):
         wake_phrases = iter(("private conversation", "Robin", "goodbye"))
@@ -318,9 +326,11 @@ class RobinCommandTests(unittest.TestCase):
             events.append("local")
             return next(wake_phrases)
 
-        def listen_for_request():
+        requests = iter(("what time is it", ""))
+
+        def listen_for_request(*, timeout=8):
             events.append("cloud")
-            return "what time is it"
+            return next(requests)
 
         with (
             patch.object(robin.importlib.util, "find_spec", return_value=object()),
@@ -332,18 +342,19 @@ class RobinCommandTests(unittest.TestCase):
         ):
             robin.run()
 
-        self.assertEqual(events, ["local", "local", "cloud", "local"])
+        self.assertEqual(events, ["local", "local", "cloud", "cloud", "local"])
 
     def test_run_answers_date_request_locally(self):
         wake_phrases = iter(("Robin", "goodbye"))
         request = "what is date today"
+        requests = iter((request, ""))
         expected = f"Today is {datetime.now().astimezone().strftime('%A, %B %-d, %Y')}."
 
         with (
             patch.object(robin.importlib.util, "find_spec", return_value=object()),
             patch.object(robin.sys, "platform", "darwin"),
             patch.object(robin, "listen_for_wake", side_effect=lambda: next(wake_phrases)),
-            patch.object(robin, "listen_for_command", return_value=request),
+            patch.object(robin, "listen_for_command", side_effect=lambda **kwargs: next(requests)),
             patch.object(robin, "handle_local_command", wraps=robin.handle_local_command) as local,
             patch.object(robin.ollama, "chat") as chat,
             patch.object(robin, "speak", return_value=False) as speak,
@@ -352,6 +363,43 @@ class RobinCommandTests(unittest.TestCase):
 
         local.assert_called_once_with(request)
         speak.assert_any_call(expected)
+        chat.assert_not_called()
+
+    def test_run_accepts_a_follow_up_task_without_another_wake_phrase(self):
+        wake_phrases = iter(("Robin", "goodbye"))
+        requests = iter(("what time is it", "what is todays date", ""))
+        command_timeouts = []
+
+        def listen_for_request(*, timeout=8):
+            command_timeouts.append(timeout)
+            return next(requests)
+
+        with (
+            patch.object(robin.importlib.util, "find_spec", return_value=object()),
+            patch.object(robin.sys, "platform", "darwin"),
+            patch.object(robin, "listen_for_wake", side_effect=lambda: next(wake_phrases)) as wake,
+            patch.object(robin, "listen_for_command", side_effect=listen_for_request),
+            patch.object(
+                robin,
+                "handle_local_command",
+                side_effect=("It's noon.", "Today is Tuesday."),
+            ) as local,
+            patch.object(robin.ollama, "chat") as chat,
+            patch.object(robin, "speak", return_value=False) as speak,
+        ):
+            robin.run()
+
+        self.assertEqual(wake.call_count, 2)
+        self.assertEqual(
+            command_timeouts,
+            [8, robin.FOLLOW_UP_WINDOW_SECONDS, robin.FOLLOW_UP_WINDOW_SECONDS],
+        )
+        self.assertEqual(
+            [call.args[0] for call in local.call_args_list],
+            ["what time is it", "what is todays date"],
+        )
+        speak.assert_any_call("It's noon.")
+        speak.assert_any_call("Today is Tuesday.")
         chat.assert_not_called()
 
     def test_stop_and_quit_cancel_requests_without_shutting_down(self):

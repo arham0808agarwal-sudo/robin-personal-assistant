@@ -30,6 +30,7 @@ WAKE_WORD_MIN_CONFIDENCE = 0.78
 WAKE_MIN_AUDIO_RMS = 1200
 WAKE_LISTEN_TIMEOUT_SECONDS = 6
 WAKE_COOLDOWN_SECONDS = 2.0
+FOLLOW_UP_WINDOW_SECONDS = 10
 MIC_ENERGY_THRESHOLD = 250
 MIC_DYNAMIC_ENERGY_RATIO = 1.4
 MIC_CALIBRATION_SECONDS = 0.5
@@ -460,12 +461,12 @@ def listen_for_wake() -> str:
     return ""
 
 
-def listen_for_command() -> str:
+def listen_for_command(timeout: float = 8, phrase_time_limit: float = 15) -> str:
     try:
         with sr.Microphone() as mic:
             ear.adjust_for_ambient_noise(mic, duration=MIC_CALIBRATION_SECONDS)
             print("Listening for your request...")
-            audio = ear.listen(mic, timeout=8, phrase_time_limit=15)
+            audio = ear.listen(mic, timeout=timeout, phrase_time_limit=phrase_time_limit)
         text = ear.recognize_google(audio)
     except (sr.WaitTimeoutError, sr.UnknownValueError):
         return ""
@@ -654,56 +655,73 @@ def run():
         if speak("Yes sir.") or speak(request_prompt()):
             continue
         text = listen_for_command()
-        if not text:
-            continue
-        control = handle_control_command(text)
-        if control == "shutdown":
-            break
-        if control == "cancel":
-            continue
-        try:
-            local_reply = handle_local_command(text)
-        except (OSError, subprocess.SubprocessError, ValueError) as error:
-            local_reply = f"I couldn't complete that: {error}"
-        if local_reply is not None:
-            if speak(local_reply):
-                continue
-            if local_reply in {FILE_SEARCH_PROMPT, FILE_OPEN_PROMPT}:
-                filename = without_wake_word(listen_for_command())
-                control = handle_control_command(filename)
-                if control == "shutdown":
-                    break
-                if control == "cancel":
-                    continue
-                if filename:
-                    try:
-                        result = find_files(filename) if local_reply == FILE_SEARCH_PROMPT else open_file(filename)
-                    except (OSError, subprocess.SubprocessError, ValueError) as error:
-                        result = f"I couldn't complete that: {error}"
-                    speak(result)
-            elif local_reply == WORLD_CLOCK_REGION_PROMPT:
-                location = without_wake_word(listen_for_command())
-                control = handle_control_command(location)
-                if control == "shutdown":
-                    break
-                if control == "cancel":
-                    continue
-                if location:
-                    speak(time_in_location(location))
-            continue
-        chat.append({"role": "user", "content": text})
-        for _ in range(6):
-            msg = ollama.chat(model=MODEL, messages=chat, tools=list(TOOLS.values())).message
-            chat.append(msg)
-            if not msg.tool_calls:
-                speak(msg.content)
+        shutdown = False
+        while text:
+            control = handle_control_command(text)
+            if control == "shutdown":
+                shutdown = True
                 break
-            for call in msg.tool_calls:
-                try:
-                    result = TOOLS[call.function.name](**call.function.arguments)
-                except Exception as e:
-                    result = f"Error: {e}"
-                chat.append({"role": "tool", "tool_name": call.function.name, "content": result})
+            if control == "cancel":
+                break
+            try:
+                local_reply = handle_local_command(text)
+            except (OSError, subprocess.SubprocessError, ValueError) as error:
+                local_reply = f"I couldn't complete that: {error}"
+
+            completed = False
+            if local_reply is not None:
+                if speak(local_reply):
+                    break
+                if local_reply in {FILE_SEARCH_PROMPT, FILE_OPEN_PROMPT}:
+                    filename = without_wake_word(listen_for_command())
+                    control = handle_control_command(filename)
+                    if control == "shutdown":
+                        shutdown = True
+                        break
+                    if control == "cancel":
+                        break
+                    if filename:
+                        try:
+                            result = find_files(filename) if local_reply == FILE_SEARCH_PROMPT else open_file(filename)
+                        except (OSError, subprocess.SubprocessError, ValueError) as error:
+                            result = f"I couldn't complete that: {error}"
+                        if speak(result):
+                            break
+                        completed = True
+                elif local_reply == WORLD_CLOCK_REGION_PROMPT:
+                    location = without_wake_word(listen_for_command())
+                    control = handle_control_command(location)
+                    if control == "shutdown":
+                        shutdown = True
+                        break
+                    if control == "cancel":
+                        break
+                    if location:
+                        if speak(time_in_location(location)):
+                            break
+                        completed = True
+                else:
+                    completed = True
+            else:
+                chat.append({"role": "user", "content": text})
+                for _ in range(6):
+                    msg = ollama.chat(model=MODEL, messages=chat, tools=list(TOOLS.values())).message
+                    chat.append(msg)
+                    if not msg.tool_calls:
+                        completed = not speak(msg.content)
+                        break
+                    for call in msg.tool_calls:
+                        try:
+                            result = TOOLS[call.function.name](**call.function.arguments)
+                        except Exception as e:
+                            result = f"Error: {e}"
+                        chat.append({"role": "tool", "tool_name": call.function.name, "content": result})
+
+            if not completed:
+                break
+            text = listen_for_command(timeout=FOLLOW_UP_WINDOW_SECONDS)
+        if shutdown:
+            break
 
 
 if __name__ == "__main__":
