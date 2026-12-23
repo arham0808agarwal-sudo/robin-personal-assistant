@@ -64,9 +64,33 @@ python robin.py
 
 Only use plain HTTP for the loopback FreeLLMAPI service; Robin requires HTTPS for non-local API hosts. The browser interface continues using Ollama.
 
-After each completed response, Robin listens for another request for up to 25 seconds without requiring “Hey Robin” again. If no request is heard, it returns to wake-word sleep. It continues listening until you say “goodbye” or “shut down”; “stop”, “cancel”, or “interrupt” cancels the current response.
+After each completed response, Robin listens for another request for up to 45 seconds without requiring “Hey Robin” again. If no request is heard, it returns to wake-word sleep. It continues listening until you say “goodbye” or “shut down”; while Robin is speaking, say “Robin, goodbye” to avoid mistaking its own voice for yours. “Stop”, “cancel”, or “interrupt” cancels the current response. Successful task actions are silent; Robin still speaks clarification prompts and errors.
 
-Robin can open Calculator, Notes, Calendar, Safari, Finder, TextEdit, Spotify, Claude, Microsoft Outlook, Gemini, My LMS, and WhatsApp by app name. It asks for spoken confirmation before quitting an app and never force-quits; Finder is open-only. These are treated as installed Mac apps—website and browser-tab actions are separate capabilities.
+Robin can open Calculator, Notes, Calendar, Safari, Finder, TextEdit, Spotify, Claude, Microsoft Outlook, Gemini, My LMS, WhatsApp, GitHub Desktop, WPS Office, and Terminal by app name. It can open multiple allowlisted apps from one request, such as “open Claude and Finder”. It asks for spoken confirmation before quitting an app and never force-quits; Finder and Terminal are open-only. Office documents open in WPS Office by default.
+
+Spotify playback supports “play”, “pause”, “skip/next track”, and “previous track” through Spotify's native macOS scripting commands. Robin requests Spotify in the background so playback controls and song starts do not intentionally bring it to the foreground.
+
+To search for a song by title, create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and add this exact Redirect URI in its settings:
+
+```text
+http://127.0.0.1:8765/callback
+```
+
+Put the app's client ID in the ignored `.env` file next to `robin.py`:
+
+```text
+ROBIN_SPOTIFY_CLIENT_ID=your-client-id
+```
+
+Robin reads this value locally; `.env` is ignored by Git. An environment variable with the same name takes precedence.
+
+The first song search opens Spotify sign-in in your browser. Robin uses PKCE (no client secret) and saves only the refresh token in macOS Keychain. It searches Spotify's catalog, starts a unique match in the Spotify app, and asks you to choose by number when results are ambiguous. A local callback server listens only on `127.0.0.1`; its port must be available during sign-in. Spotify account and developer-app access limits may apply.
+
+Robin can search supported files and folders inside `Documents` using a name, keyword, or short description, then open a uniquely matched folder in Finder. With the API enabled, it sends the hint and matching local paths to the configured model provider so the model can interpret the request; file contents are not sent unless you explicitly ask Robin to read a text or Markdown file. Say “show [file] in Finder” to reveal a file; if there are multiple similarly relevant matches, Robin asks you to choose instead of opening one at random.
+
+Safari tab controls can open up to ten HTTP(S) addresses in new tabs, list open tab titles and sites, focus a uniquely matched tab without closing others, and close only a uniquely matched tab you name. macOS may ask you to allow Robin to control Safari in Privacy & Security settings. Tab titles and site hosts are shared with the configured model when needed to identify a tab.
+
+Current-time questions go through the configured API with a live timestamp and time-zone offset from the Mac's local clock; Robin does not maintain a city-to-time-zone table. Without the API, Robin can answer only using the Mac's local clock.
 
 Start the local browser interface in a separate terminal:
 
