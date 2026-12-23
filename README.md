@@ -54,7 +54,7 @@ export ROBIN_API_BASE_URL="http://127.0.0.1:31415/v1"
 export ROBIN_API_KEY="$(python3 -c 'import getpass; print(getpass.getpass("FreeLLMAPI API key: "))')"
 ```
 
-Robin queries FreeLLMAPI's authenticated `/v1/models` endpoint and uses an exact model ID from that catalog. If the key exposes one model, Robin selects it automatically. If there are multiple models, set `ROBIN_API_MODEL` to one of the returned IDs. Robin rejects unknown IDs and prints the IDs available to that key instead of guessing or redirecting:
+Robin queries FreeLLMAPI's authenticated `/v1/models` endpoint and uses an exact model ID from that catalog. If the key exposes one model, Robin selects it automatically. If there are multiple models, set `ROBIN_API_MODEL` to one of the returned IDs. Robin rejects unknown IDs and prints the IDs available to that key instead of guessing or redirecting. HTTPS certificate verification uses the `certifi` CA bundle (or `SSL_CERT_FILE` if set); verification is not disabled.
 
 ```sh
 python3 -c 'from robin import api_request; print(", ".join(m["id"] for m in api_request("models").get("data", []) if "id" in m))'

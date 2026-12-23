@@ -6,6 +6,7 @@ import os, sys, subprocess, time
 import re
 import random
 import threading
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -14,6 +15,7 @@ from collections.abc import Iterator
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
+import certifi
 import ollama, pyautogui, pyttsx3
 import speech_recognition as sr
 
@@ -338,7 +340,15 @@ def api_request(path: str, payload: dict | None = None) -> dict:
         method="POST" if payload is not None else "GET",
     )
     try:
-        with urllib.request.urlopen(request, timeout=API_TIMEOUT_SECONDS) as response:
+        if parsed_url.scheme == "https":
+            ca_file = os.environ.get("SSL_CERT_FILE") or certifi.where()
+            context = ssl.create_default_context(cafile=ca_file)
+            response = urllib.request.urlopen(
+                request, timeout=API_TIMEOUT_SECONDS, context=context
+            )
+        else:
+            response = urllib.request.urlopen(request, timeout=API_TIMEOUT_SECONDS)
+        with response:
             result = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
         detail = error.read().decode("utf-8", errors="replace")

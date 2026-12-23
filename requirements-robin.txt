@@ -4,3 +4,4 @@ pocketsphinx==5.1.1
 ollama==0.6.5
 PyAutoGUI==0.9.54
 pyttsx3==2.99
+certifi==2026.11.20

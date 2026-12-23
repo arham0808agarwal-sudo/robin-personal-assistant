@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import ssl
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -140,6 +141,29 @@ class RobinApiTests(unittest.TestCase):
         self.assertEqual(request.full_url, "http://127.0.0.1:31415/v1/chat/completions")
         self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
         self.assertEqual(json.loads(request.data), payload)
+
+    def test_api_https_uses_verified_certifi_ca_bundle(self):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = b'{"ok": true}'
+        with (
+            patch.dict(os.environ, {
+                robin.API_KEY: "test-key",
+                robin.API_BASE_URL: "https://integrate.api.nvidia.com/v1",
+            }),
+            patch.object(robin.urllib.request, "urlopen", return_value=response) as urlopen,
+            patch.object(
+                robin.ssl,
+                "create_default_context",
+                wraps=robin.ssl.create_default_context,
+            ) as create_context,
+        ):
+            robin.api_request("models")
+
+        create_context.assert_called_once_with(cafile=robin.certifi.where())
+        context = urlopen.call_args.kwargs["context"]
+        self.assertTrue(context.check_hostname)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
 
     def test_run_falls_back_to_ollama_when_api_fails_before_tools(self):
         wake_phrases = iter(("Robin", "goodbye"))
