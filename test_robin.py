@@ -195,6 +195,56 @@ class RobinCommandTests(unittest.TestCase):
             "It's 7:26 PM.",
         )
 
+    def test_open_app_uses_only_the_allowlist(self):
+        with patch.object(robin.subprocess, "run") as run:
+            self.assertEqual(robin.handle_local_command("open Safari"), "Opened Safari.")
+        run.assert_called_once_with(
+            ["open", "-a", "Safari"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+        with patch.object(robin.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "allowlist"):
+                robin.open_app("Terminal")
+        run.assert_not_called()
+
+    def test_close_app_requires_confirmation_before_quitting(self):
+        with (
+            patch.object(robin, "speak", return_value=False) as speak,
+            patch.object(robin, "listen_for_command", return_value="yes"),
+            patch.object(robin.subprocess, "run") as run,
+        ):
+            result = robin.handle_local_command("close Notes")
+
+        self.assertIn("Handle any macOS prompt", result)
+        speak.assert_called_once()
+        run.assert_called_once_with(
+            ["osascript", "-e", 'tell application "Notes" to quit'],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+
+    def test_close_app_cancellation_does_not_quit(self):
+        with (
+            patch.object(robin, "speak", return_value=False),
+            patch.object(robin, "listen_for_command", return_value="no"),
+            patch.object(robin.subprocess, "run") as run,
+        ):
+            self.assertEqual(robin.close_app("Spotify"), "Close cancelled.")
+        run.assert_not_called()
+
+    def test_finder_cannot_be_quit(self):
+        with patch.object(robin, "speak") as speak, patch.object(robin.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "cannot be quit"):
+                robin.close_app("Finder")
+        speak.assert_not_called()
+        run.assert_not_called()
+
     def test_world_clock_resolves_city_with_local_timezone_data(self):
         fixed_time = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
         self.assertEqual(
@@ -638,12 +688,16 @@ class RobinCommandTests(unittest.TestCase):
         ):
             robin.run()
 
-    def test_speech_interrupt_matches_stop_quit_and_abort_commands(self):
-        for command in ("stop", "quit", "abort", "exit", "please stop talking", "Robin, abort"):
+    def test_speech_interrupt_matches_supported_commands(self):
+        for command in (
+            "stop", "quit", "abort", "exit", "cancel", "interrupt",
+            "please stop talking", "Robin, abort", "Robin, interrupt",
+        ):
             with self.subTest(command=command):
                 self.assertTrue(robin.is_speech_interrupt(command))
         self.assertFalse(robin.is_speech_interrupt("don't stop"))
         self.assertFalse(robin.is_speech_interrupt("stopwatch"))
+        self.assertFalse(robin.is_speech_interrupt("interrupting"))
 
     def test_shutdown_command_recognizes_goodbye_and_shut_down(self):
         for command in ("goodbye", "good bye", "shut down", "shutdown now", "Robin, goodbye"):
@@ -702,7 +756,7 @@ class RobinCommandTests(unittest.TestCase):
                 recognizer.recognize_google.assert_not_called()
 
     def test_local_interrupt_uses_google_to_confirm_moderate_keyword_candidates(self):
-        for command in ("stop", "quit"):
+        for command in ("stop", "quit", "cancel", "interrupt"):
             with self.subTest(command=command):
                 audio = object()
                 decoder = unittest.mock.Mock()

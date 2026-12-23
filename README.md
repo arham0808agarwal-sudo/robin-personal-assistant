@@ -11,7 +11,7 @@ Robin is a personal voice assistant project with two separate interfaces:
 - [Ollama](https://ollama.com/) installed and running locally
 - A microphone, with microphone access granted to the terminal or app
 
-The desktop assistant uses macOS's `say` command with the Samantha voice. Its wake-word recognition runs locally through PocketSphinx. Spoken requests after the wake phrase are transcribed with SpeechRecognition's Google recognizer, which sends that audio to Google's speech service. While Robin is speaking, likely stop/quit clips identified by the local keyword detector may also be sent to Google for confirmation, with a three-second request timeout. If the optional API router is configured, Robin sends recognized text to that router; the router may forward it to its selected model provider. API keys are read from the local `ROBIN_API_KEY` environment variable and are never stored in this repository. The browser interface's voice input may use the browser's speech-recognition service; typed chat requests are sent to the local Ollama server.
+The desktop assistant uses macOS's `say` command with the Samantha voice. Its wake-word recognition runs locally through PocketSphinx. Spoken requests after the wake phrase are transcribed with SpeechRecognition's Google recognizer, which sends that audio to Google's speech service. While Robin is speaking, likely stop/quit/cancel/interrupt clips identified by the local keyword detector may also be sent to Google for confirmation, with a three-second request timeout. If the optional API router is configured, Robin sends recognized text to that router; the router may forward it to its selected model provider. API keys are read from the local `ROBIN_API_KEY` environment variable and are never stored in this repository. The browser interface's voice input may use the browser's speech-recognition service; typed chat requests are sent to the local Ollama server.
 
 ## Setup
 
@@ -64,7 +64,9 @@ python robin.py
 
 Only use plain HTTP for the loopback FreeLLMAPI service; Robin requires HTTPS for non-local API hosts. The browser interface continues using Ollama.
 
-After each completed response, Robin listens for another request for up to 25 seconds without requiring “Hey Robin” again. If no request is heard, it returns to wake-word sleep. It continues listening until you say “goodbye” or “shut down”; “stop” cancels the current response.
+After each completed response, Robin listens for another request for up to 25 seconds without requiring “Hey Robin” again. If no request is heard, it returns to wake-word sleep. It continues listening until you say “goodbye” or “shut down”; “stop”, “cancel”, or “interrupt” cancels the current response.
+
+Robin can open Calculator, Notes, Calendar, Safari, Finder, TextEdit, Spotify, Claude, Microsoft Outlook, Gemini, My LMS, and WhatsApp by app name. It asks for spoken confirmation before quitting an app and never force-quits; Finder is open-only. These are treated as installed Mac apps—website and browser-tab actions are separate capabilities.
 
 Start the local browser interface in a separate terminal:
 

@@ -27,6 +27,21 @@ API_KEY = "ROBIN_API_KEY"
 API_MODEL = "ROBIN_API_MODEL"
 API_DEFAULT_BASE_URL = "http://127.0.0.1:31415/v1"
 API_TIMEOUT_SECONDS = 30
+APP_TARGETS = {
+    "calculator": "Calculator",
+    "notes": "Notes",
+    "calendar": "Calendar",
+    "safari": "Safari",
+    "finder": "Finder",
+    "textedit": "TextEdit",
+    "spotify": "Spotify",
+    "claude": "Claude",
+    "outlook": "Microsoft Outlook",
+    "gemini": "Gemini",
+    "my lms": "My LMS",
+    "whatsapp": "WhatsApp",
+}
+CLOSABLE_APP_KEYS = tuple(key for key in APP_TARGETS if key != "finder")
 
 
 class RobinApiError(RuntimeError):
@@ -58,9 +73,13 @@ MIC_CALIBRATION_SECONDS = 0.5
 INTERRUPTION_KEYWORDS = (
     ("stop", 0.7), ("stop talking", 0.7), ("stop speaking", 0.7), ("stop now", 0.7),
     ("please stop", 0.7), ("quit", 0.7), ("abort", 0.7), ("exit", 0.7),
+    ("cancel", 0.7), ("interrupt", 0.7),
 )
 INTERRUPTION_CLOUD_FALLBACK_COMMANDS = frozenset(
-    {"stop", "stop talking", "stop speaking", "stop now", "please stop", "quit"}
+    {
+        "stop", "stop talking", "stop speaking", "stop now", "please stop",
+        "quit", "cancel", "interrupt",
+    }
 )
 INTERRUPTION_CONFIDENCE = 0.92
 INTERRUPTION_CONFIRMATION_CONFIDENCE = 0.78
@@ -226,7 +245,67 @@ def activate_spotify():
     if sys.platform == "darwin":
         subprocess.run(["open", "-a", "Spotify"], check=True, capture_output=True, text=True, timeout=10)
 
-TOOLS = {f.__name__: f for f in (find_files, read_file, open_file, move_file, media)}
+
+def resolve_app_key(app: str) -> str | None:
+    normalized = app.strip().casefold()
+    return next(
+        (
+            key
+            for key, target in APP_TARGETS.items()
+            if normalized in {key, target.casefold()}
+        ),
+        None,
+    )
+
+
+def open_app(app: str) -> str:
+    """Open an allowlisted macOS app by name."""
+    app_key = resolve_app_key(app)
+    if app_key is None:
+        raise ValueError("That app is not on Robin's allowlist.")
+    target = APP_TARGETS[app_key]
+    subprocess.run(
+        ["open", "-a", target],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    return f"Opened {target}."
+
+
+def close_app(app: str) -> str:
+    """Ask the user before normally quitting an allowlisted app."""
+    app_key = resolve_app_key(app)
+    if app_key is None:
+        raise ValueError("That app is not on Robin's allowlist.")
+    if app_key not in CLOSABLE_APP_KEYS:
+        raise ValueError(f"{APP_TARGETS[app_key]} cannot be quit by Robin.")
+
+    target = APP_TARGETS[app_key]
+    if speak(f"Should I quit {target}? I won't force quit. Say yes or no."):
+        return "Close cancelled."
+    confirmation = listen_for_command().strip().casefold()
+    control = handle_control_command(confirmation)
+    if control == "shutdown":
+        raise SystemExit(0)
+    if control == "cancel" or confirmation not in {"yes", "yes please"}:
+        return "Close cancelled."
+
+    subprocess.run(
+        ["osascript", "-e", f'tell application "{target}" to quit'],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    return f"Asked {target} to quit. Handle any macOS prompt about unsaved work."
+
+
+TOOLS = {
+    f.__name__: f
+    for f in (find_files, read_file, open_file, move_file, media, open_app, close_app)
+}
 API_TOOLS = [
     {
         "type": "function",
@@ -297,6 +376,32 @@ API_TOOLS = [
                     },
                 },
                 "required": ["action"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "open_app",
+            "description": "Open an allowlisted app on the user's Mac.",
+            "parameters": {
+                "type": "object",
+                "properties": {"app": {"type": "string", "enum": list(APP_TARGETS)}},
+                "required": ["app"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "close_app",
+            "description": "Ask the user for confirmation, then normally quit an allowlisted app. Never force-quit.",
+            "parameters": {
+                "type": "object",
+                "properties": {"app": {"type": "string", "enum": list(CLOSABLE_APP_KEYS)}},
+                "required": ["app"],
                 "additionalProperties": False,
             },
         },
@@ -661,6 +766,23 @@ def handle_local_command(text: str, now=None) -> str | None:
         current_date = now or datetime.now().astimezone()
         return f"It's {current_date.strftime('%B')}."
 
+    open_request = re.fullmatch(
+        r"(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?(.+?)(?:\s+app)?",
+        normalized,
+    )
+    if open_request:
+        app_key = resolve_app_key(open_request.group(1))
+        if app_key is not None:
+            return open_app(app_key)
+    close_request = re.fullmatch(
+        r"(?:please\s+)?(?:close|quit|exit)\s+(?:the\s+)?(.+?)(?:\s+app)?",
+        normalized,
+    )
+    if close_request:
+        app_key = resolve_app_key(close_request.group(1))
+        if app_key is not None:
+            return close_app(app_key)
+
     match = re.fullmatch(
         r"(?:please\s+)?(?:find|search for|look for)\s+(?:(?:the|a)\s+)?files?"
         r"(?:\s+(?:named|called|matching)\s+(.+)|\s+(.+))?",
@@ -873,7 +995,7 @@ def normalize_control_text(text: str) -> str:
 
 def is_speech_interrupt(text: str) -> bool:
     return re.fullmatch(
-        r"(?:please\s+)?(?:stop|quit|abort|exit)(?:\s+(?:talking|speaking|now))?",
+        r"(?:please\s+)?(?:stop|quit|abort|exit|cancel|interrupt)(?:\s+(?:talking|speaking|now))?",
         normalize_control_text(text),
     ) is not None
 
